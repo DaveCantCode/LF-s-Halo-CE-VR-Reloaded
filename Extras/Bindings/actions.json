@@ -225,6 +225,26 @@
             "name": "/actions/default/in/RightHand",
             "type": "skeleton",
             "skeleton": "/skeleton/hand/right"
+        },
+        {
+            "name": "/actions/default/in/HandGripLeft",
+            "requirement": "optional",
+            "type": "boolean"
+        },
+        {
+            "name": "/actions/default/in/HandGripRight",
+            "requirement": "optional",
+            "type": "boolean"
+        },
+        {
+            "name": "/actions/default/in/HandTriggerLeft",
+            "requirement": "optional",
+            "type": "boolean"
+        },
+        {
+            "name": "/actions/default/in/HandTriggerRight",
+            "requirement": "optional",
+            "type": "boolean"
         }
     ],
     "action_sets": [

@@ -1,3 +1,39 @@
+# LF's Halo CE VR Reloaded
+
+**An unofficial add-on for [LivingFray's HaloCEVR](https://github.com/LivingFray/HaloCEVR).** All of HaloCEVR, the VR conversion this is built on, is LivingFray's work. Full credit for HaloCEVR goes to LivingFray. This add-on only layers hands-on mechanics on top of it.
+
+> **Not made, endorsed or supported by LivingFray.** Please don't report add-on problems to the HaloCEVR project. LivingFray's project is an AI-free zone. This add-on was written with an AI assistant (Claude) and tested by hand, which is why it lives here as a separate fork and will never be submitted upstream.
+
+## What the add-on adds to LivingFray's HaloCEVR
+
+* **Manual reloading:** drop the magazine, take a fresh one from your belt, push it in, rack the slide. Shotgun shells load through the top port, and the pump only moves while you hold that hand's trigger.
+* **Physical grenades:** take them off your chest, pull the trigger to arm them, and throw with your own arm.
+* **Holsters:** two on your hips and two on your back.
+* **Physical weapons:** drop and throw guns, pick them up, and carry up to four.
+* **Dual wielding:** hold a pistol, plasma pistol, plasma rifle or needler in your other hand. Off-hand guns fire exactly as fast as Halo fires them in your main hand.
+* **Assault rifle balance:** accurate with two hands, stock with one hand, looser while dual wielding.
+* **Left-handed play** works fully.
+
+## Install
+
+1. Install Halo: Combat Evolved for PC (retail, patched to 1.10).
+2. Install **LivingFray's HaloCEVR** from [its releases page](https://github.com/LivingFray/HaloCEVR/releases) and check it runs.
+3. Download the add-on zip from this repo's [Releases](../../releases), unzip it, and run `Install.bat`.
+
+The step-by-step Install Guide and the Weapons and Hands Guide are PDFs inside the zip's `Guides` folder.
+
+## Credits and licence
+
+* **[LivingFray](https://github.com/LivingFray):** HaloCEVR, the VR mod this whole add-on depends on. This repository is a modified copy of HaloCEVR, based on LivingFray's commit [`1860321`](https://github.com/LivingFray/HaloCEVR/commit/18603218f96e9c31f887c069c1a112fe1edb943a).
+* The third-party libraries LivingFray's HaloCEVR uses (MinHook, OpenVR, nlohmann/json, stb) are credited in their own folders.
+* **Licence:** GNU General Public License v3, the same as HaloCEVR (see `LICENSE`). The add-on's changes are in the files listed in the first commit after LivingFray's code.
+
+---
+
+*LivingFray's original HaloCEVR README follows, unchanged except that its download link now points to LivingFray's own releases.*
+
+---
+
 <p align="center">
   <img width="460" height="215" src="./Extras/Bindings/icon.png">
 </p>
@@ -5,7 +41,7 @@
 # Halo: Combat Evolved VR
 A full VR conversion mod for the original 2003 PC edition of _Halo: Combat Evolved_.
 
-[Download Mod Here](../../releases)
+[Download Mod Here](https://github.com/LivingFray/HaloCEVR/releases)
 
 **This mod is not compatible with _The Master Chief Collection_**
 

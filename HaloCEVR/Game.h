@@ -13,6 +13,14 @@
 #include "InputHandler.h"
 #include "InGameRenderer.h"
 #include "WeaponHapticsConfig.h"
+#include "ManualReload.h"
+#include "GrenadeHandler.h"
+#include "HandInputs.h"
+#include "WeaponHusks.h"
+#include "HolsterHandler.h"
+#include "WeaponVisuals.h"
+#include "DualWield.h"
+#include "AssaultRifleTweaks.h"
 #include "Profiler.h"
 #include "UI/UIRenderer.h"
 #include "UI/SettingsMenu.h"
@@ -109,6 +117,20 @@ public:
 	bool bDetectedChimera = false;
 	Vector3 LastLookDir;
 	WeaponHapticsConfigManager weaponHapticsConfig;
+	ManualReloadHandler manualReload;
+	GrenadeHandler grenades;
+	HandInputs hands;
+	WeaponHusks husks;
+	HolsterHandler holsters;
+	WeaponVisuals weaponVisuals;
+	DualWield dualWield;
+	AssaultRifleTweaks assaultRifleTweaks; // optional, off by default, independent of everything else
+
+	// Transform the visible gun follows, in VR metres (render pose)
+	Matrix4 GetGunHandTransform() const { return weaponHandler.GetGunFrame(); }
+	// Swap which hand holds the gun (same as passing the gun between your hands)
+	void FlipWeaponHand() { bLeftHanded = !bLeftHanded; inputHandler.UpdateRegisteredInputs(); }
+	const WeaponHandler& GetWeaponHandler() const { return weaponHandler; }
 
 	bool bLoadedConfig = false;
 	bool bSavedConfig = false;

@@ -39,6 +39,11 @@ public:
 
 	bool IsSniperScope() const;
 
+	static WeaponType GetWeaponType(struct Asset_Weapon* weapon);
+	Matrix4 GetDominantHandTransform() const;
+	// The visible gun's frame in VR metres: columns are barrel forward, left, up; origin at the gun hand
+	Matrix4 GetGunFrame() const;
+
 	Vector3 localOffset;
 	Vector3 localRotation;
 
@@ -50,14 +55,11 @@ protected:
 	inline void CreateEndCap(int boneIndex, const struct Bone& currentBone, struct Transform* outBoneTransforms) const;
 	inline void MoveBoneToTransform(int boneIndex, const class Matrix4& newTransform, struct Transform* realTransforms, struct Transform* outBoneTransforms) const;
 	inline void UpdateCache(struct HaloID& id, struct AssetData_ModelAnimations* animationData);
-	inline WeaponType GetWeaponType(struct Asset_Weapon* weapon) const;
 	inline void HandleWeaponHaptics() const;
 
 	inline void TransformToMatrix4(struct Transform& inTransform, class Matrix4& outMatrix) const;
 
 	inline Vector3 GetScopeLocation(WeaponType Type) const;
-
-	Matrix4 GetDominantHandTransform() const;
 
 	struct ViewModelCache
 	{

@@ -73,6 +73,12 @@ for vibration in vibrationActions:
 manifest["actions"].append({"name" : "/actions/default/in/LeftHand", "type" : "skeleton", "skeleton": "/skeleton/hand/left"})
 manifest["actions"].append({"name" : "/actions/default/in/RightHand", "type" : "skeleton", "skeleton": "/skeleton/hand/right"})
 
+# Physical hand actions (grabbing guns, grenades and magazines, arming grenades, the off-hand gun's trigger): each
+# hand's own grip and trigger, whichever hand holds the gun, so they're in the default action set only
+handActions = ["HandGripLeft", "HandGripRight", "HandTriggerLeft", "HandTriggerRight"]
+for h in handActions:
+    manifest["actions"].append({"name" : "/actions/default/in/" + h, "requirement" : "optional", "type" : "boolean"})
+
 try:
     with open("actions.json", "w") as f:
         f.write(json.dumps(manifest, indent=4))
@@ -217,6 +223,15 @@ for v in variants:
 
                 controller["bindings"][actionset]["sources"].append({"inputs" : input, "mode" : mode, "path" : "/user/hand/" + actionsetHand + "/input/" + finalinput, "parameters" : parameters})
         
+        # Physical hand actions: each hand's own grip and trigger, the same in both handedness variants
+        for hand in ["left", "right"]:
+            for button, action in [("grip", "HandGrip"), ("trigger", "HandTrigger")]:
+                parameters = {}
+                if button == "grip":
+                    parameters["click_activate_threshold"] = 0.8
+                    parameters["click_deactivate_threshold"] = 0.7
+                controller["bindings"]["/actions/default"]["sources"].append({"inputs" : {"click" : {"output" : "/actions/default/in/" + action + hand.capitalize()}}, "mode" : "button", "path" : "/user/hand/" + hand + "/input/" + button, "parameters" : parameters})
+
         try:
             with open(filename+".json", "w") as f:
                 f.write(json.dumps(controller, indent=4))

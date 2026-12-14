@@ -19,6 +19,12 @@ public:
 	static void SetBytes(long long Address, int Length, byte* Bytes);
 	static void NOPInstructions(long long Address, int Length);
 	static bool Freeze();
+	// Halo's own FireWeapon, skipping our Pre/PostFireWeapon (dual wield fires the off-hand gun itself).
+	// False if the hook was never created or Halo faulted.
+	static bool FireWeaponDirect(HaloID weapon, short trigger);
+	// Halo's own grenade release for a unit (lets go of the grenade in the character's hand), skipping our hook.
+	// False if the hook was never created or Halo faulted.
+	static bool ReleaseGrenadeDirect(HaloID unit);
 	static void Unfreeze();
 	static void ResolveIndirect(struct Offset& offset, long long& Address);
 

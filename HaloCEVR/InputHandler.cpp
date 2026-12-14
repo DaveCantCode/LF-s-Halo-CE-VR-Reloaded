@@ -4,6 +4,12 @@
 #include "Helpers/Camera.h"
 #include "Helpers/Menus.h"
 #include "Helpers/Maths.h"
+#include "Logger.h"
+#include <cmath>
+
+// Swap-weapon-hand guard state (file scope so the header doesn't need touching)
+static bool bSwapLatched = false;
+static float lastSwapCheckDistance = 0.0f;
 
 
 #define RegisterBoolInput(set, x) x = vr->RegisterBoolInput(set, #x);
@@ -14,6 +20,9 @@
 void InputHandler::RegisterInputs()
 {
 	IVR* vr = Game::instance.GetVR();
+
+	// Raw per-hand grip/trigger, for physical interactions that don't care which game action a button is mapped to
+	Game::instance.hands.Register(vr);
 
 	// These bindings will always be the same and won't change depending on action sets
 	RegisterBoolInput("left handed", SwapWeaponHand);
@@ -72,6 +81,8 @@ void InputHandler::UpdateInputs(bool bInVehicle)
 	IVR* vr = Game::instance.GetVR();
 
 	vr->UpdateInputs();
+	Game::instance.hands.Update(vr);
+	Game::instance.husks.Update();
 
 	static bool bHasChanged = false;
 
@@ -128,7 +139,8 @@ void InputHandler::UpdateInputs(bool bInVehicle)
 		}
 	}
 
-	if (Game::instance.c_EnableWeaponHolsters->Value())
+	// The body holsters replace the old shoulder holster switch
+	if (Game::instance.c_EnableWeaponHolsters->Value() && !Game::instance.holsters.IsEnabled())
 	{
 		unsigned char HolsterSwitchWeapons = UpdateHolsterSwitchWeapons();
 		bool bSwitchWeaponsPressed = vr->GetBoolInput(SwitchWeapons);
@@ -203,7 +215,7 @@ void InputHandler::UpdateInputs(bool bInVehicle)
 
 		if (heldTime > 100.0f)
 		{
-			float progress = std::min(heldTime, holdToRecentreTime) / holdToRecentreTime;
+			float progress = (std::min)(heldTime, holdToRecentreTime) / holdToRecentreTime;
 
 			Matrix4 handTrans = vr->GetControllerTransform(ControllerRole::Left, true);
 
@@ -245,6 +257,29 @@ void InputHandler::UpdateInputs(bool bInVehicle)
 		input.ki.wScan = 01; // Escape
 		input.ki.dwFlags |= KEYEVENTF_KEYUP;
 		SendInput(1, &input, sizeof(INPUT));
+	}
+
+	{
+		bool bReloadChanged = false;
+		bool bGripChanged = false;
+		const bool bReloadPressed = vr->GetBoolInput(Reload, bReloadChanged);
+		const bool bGripPressed = vr->GetBoolInput(TwoHandGrip, bGripChanged);
+		// Off hand trigger is Zoom; while a grenade is in hand it arms the grenade instead
+		bool bArmChanged = false;
+		const bool bArmPressed = vr->GetBoolInput(Zoom, bArmChanged);
+		// While dual wielding the off hand holds a gun: its grip and trigger belong to that gun, not grenades or magazines
+		const bool bDual = Game::instance.dualWield.IsActive();
+		const bool bGrenadeOwnsGrip = Game::instance.grenades.Update(bInVehicle, bDual ? false : bGripPressed, bDual ? false : bGripChanged, bDual ? false : bArmPressed, bDual ? false : bArmChanged);
+
+		const bool bOffGripFree = !bGrenadeOwnsGrip && !bDual;
+		Game::instance.manualReload.Update(bInVehicle, bReloadPressed, bReloadChanged, bOffGripFree ? bGripPressed : false, bOffGripFree ? bGripChanged : false,
+			bOffGripFree ? bArmPressed : false); // (the off hand's trigger unlocks the shotgun pump)
+
+		// Hip/back holsters and the unarmed state (after reloading, so it gets the final say on Fire/Reload)
+		Game::instance.holsters.Update(bInVehicle);
+
+		// Off-hand gun (after the holsters, which decide whether the gun hand still holds its gun)
+		Game::instance.dualWield.Update(bInVehicle);
 	}
 
 	UpdateHandsProximity();
@@ -628,11 +663,42 @@ void InputHandler::UpdateHandsProximity()
 	const Vector3 rightPos = Game::instance.GetVR()->GetControllerTransform(ControllerRole::Right, true) * Vector3(0.0f, 0.0f, 0.0f);
 	float handDistance = (rightPos - leftPos).lengthSqr();
 
+	// Off hand grip is also bound to SwapWeaponHand: don't throw the gun into the other hand while reloading it
+	const bool bGripClaimed = Game::instance.manualReload.IsGripClaimed() || Game::instance.manualReload.WasOffhandJustBusy();
+	const bool bHoldingGrenade = Game::instance.grenades.IsHolding();
+	const bool bNearGunParts = Game::instance.manualReload.IsOffhandNearGunParts();
+	const bool bMidReload = Game::instance.manualReload.IsReloadInProgress();
+	const bool bDualWielding = Game::instance.dualWield.IsActive(); // each hand has its own gun: no passing
+	const bool bSwapBlocked = bGripClaimed || bHoldingGrenade || bNearGunParts || bMidReload || bDualWielding;
+
+	// Once a grip press has been refused as a swap, nothing that happens during that press can turn into one
+	// (e.g. squeezing and relaxing the gun hand while the off hand still holds on). Cleared when the off hand lets go.
+	bool bOffGripChanged = false;
+	const bool bOffGrip = Game::instance.GetVR()->GetBoolInput(TwoHandGrip, bOffGripChanged);
+	if (bSwapBlocked && bOffGrip)
+	{
+		bSwapLatched = true;
+	}
+	else if (!bOffGrip)
+	{
+		bSwapLatched = false;
+	}
+
 	bool handsWithinSwapWeaponDistance = false;
 	if (swapHandDistance >= 0.0f && handDistance < swapHandDistance * swapHandDistance)
 	{
 		handsWithinSwapWeaponDistance = true;
-		CheckSwapWeaponHand();
+		if (!bSwapBlocked && !bSwapLatched)
+		{
+			lastSwapCheckDistance = sqrtf(handDistance);
+			CheckSwapWeaponHand();
+		}
+		else if (bOffGripChanged && bOffGrip)
+		{
+			Logger::log << "[HandSwap] Grip near gun hand, swap blocked: claimed=" << bGripClaimed << " grenade=" << bHoldingGrenade
+				<< " nearParts=" << bNearGunParts << " midReload=" << bMidReload << " dual=" << bDualWielding << " latched=" << bSwapLatched
+				<< " handDist=" << sqrtf(handDistance) << std::endl;
+		}
 	}
 
 	UpdateTwoHandedHold(handDistance, handsWithinSwapWeaponDistance);
@@ -663,6 +729,11 @@ void InputHandler::CheckSwapWeaponHand()
 
 	if (offHandGrabbedWeapon || dominantHandReleasedWeapon)
     {
+		Logger::log << "[HandSwap] Weapon swapped hands (" << (offHandGrabbedWeapon ? "off hand grabbed" : "gun hand let go")
+			<< "), handDist=" << lastSwapCheckDistance
+			<< " offhandState=" << Game::instance.manualReload.GetOffhandStateForLog()
+			<< " nowLeftHanded=" << !Game::instance.bLeftHanded << std::endl;
+
 		// Enable left handed and update the bindings to use the relevant action set
         Game::instance.bLeftHanded = !Game::instance.bLeftHanded;
 		
@@ -675,6 +746,14 @@ void InputHandler::UpdateTwoHandedHold(float handDistance, bool handsWithinSwapW
 	// Two hand aim is disabled when 3DOF is enabled.
 	if (Game::instance.bUse3DOFAiming) {
 		Game::instance.bUseTwoHandAim = false;
+		return;
+	}
+
+	// Off hand is busy with a magazine, a slide or its own gun, don't drag the gun around with it
+	if (Game::instance.manualReload.IsUsingOffhand() || Game::instance.grenades.IsHolding() || Game::instance.dualWield.IsActive())
+	{
+		Game::instance.bUseTwoHandAim = false;
+		bWasGripping = false; // Don't let ToggleGrip re-engage two handed aim when the grip is released
 		return;
 	}
 
@@ -707,9 +786,11 @@ void InputHandler::UpdateTwoHandedHold(float handDistance, bool handsWithinSwapW
 	    {
 	        if (bIsGripping)
 	        {
-				if (handDistance < twoHandDistance * twoHandDistance)
+				// Only when the off hand is actually on the gun (ahead of the gun hand, along the barrel)
+				if (handDistance < twoHandDistance * twoHandDistance && Game::instance.holsters.IsOffhandOnForegrip())
 	            {
 	                Game::instance.bUseTwoHandAim = true;
+					Logger::log << "[HandSwap] Two handed aim on, handDist=" << sqrtf(handDistance) << std::endl;
 	            }
 	        }
 	        else
@@ -720,7 +801,8 @@ void InputHandler::UpdateTwoHandedHold(float handDistance, bool handsWithinSwapW
 	}
 	else
 	{
-	    Game::instance.bUseTwoHandAim = bIsGripping;
+	    // Any distance, but still only grabbing on where the gun is
+	    Game::instance.bUseTwoHandAim = bIsGripping && (Game::instance.bUseTwoHandAim || Game::instance.holsters.IsOffhandOnForegrip());
 	}
 }
 

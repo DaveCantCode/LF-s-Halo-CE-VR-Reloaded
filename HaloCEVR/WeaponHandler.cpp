@@ -197,6 +197,11 @@ void WeaponHandler::UpdateViewModel(HaloID& id, Vector3* pos, Vector3* facing, V
 
 		bonesToProcess[0] = 0;
 
+		// Dual wielding: the off hand holds its own gun (drawn by DualWield), so Chief's off hand from this
+		// animation would float in the same place - hide it and its fingers
+		const bool bHideOffHand = Game::instance.dualWield.IsActive();
+		bool bHiddenBranch[64]{};
+
 		int i = 0;
 		do
 		{
@@ -243,6 +248,19 @@ void WeaponHandler::UpdateViewModel(HaloID& id, Vector3* pos, Vector3* facing, V
 			}
 			// Cache the calculated transform for this bone
 			realTransforms[boneIndex] = outBoneTransforms[boneIndex];
+
+			// Holsters: gun put away, hide it (and everything attached to it). The hands stay.
+			if (boneIndex == cachedViewModel.gunIndex && Game::instance.holsters.IsUnarmed())
+			{
+				outBoneTransforms[boneIndex].scale = 0.0f;
+				realTransforms[boneIndex].scale = 0.0f;
+			}
+
+			// Manual reload: move/hide the magazine and pull back the slide/pump
+			if (!Game::instance.bUse3DOFAiming)
+			{
+				Game::instance.manualReload.ApplyViewModelBone(boneIndex, realTransforms, outBoneTransforms, cachedViewModel.gunIndex, cachedViewModel.leftWristIndex, cachedViewModel.rightWristIndex);
+			}
 			if (currentBone.Parent == 0 || boneArray[currentBone.Parent].Parent == 0)
 			{
 				// Hide arms/root in 6DOF mode only
@@ -309,9 +327,13 @@ void WeaponHandler::UpdateViewModel(HaloID& id, Vector3* pos, Vector3* facing, V
 				if (!Game::instance.bUse3DOFAiming)
 				{
 					// 6DOF MODE: VR hand tracking
-					if (!Game::instance.bUseTwoHandAim)
+					// (Shotgun: always your real hand. In two handed aim the hand otherwise copies the animation's hand,
+					// and Halo's fire animation pumps the shotgun with it - pumping is yours to do now)
+					if (!Game::instance.bUseTwoHandAim || Game::instance.manualReload.WantsRealOffhand())
 					{
 						Matrix4 newTransform = Game::instance.GetVR()->GetControllerTransform(Game::instance.bLeftHanded ? ControllerRole::Right : ControllerRole::Left, true);
+						// Manual reload: pin the hand to the slide/charging handle while it's being worked
+						Game::instance.manualReload.AdjustOffhandTransform(newTransform);
 						// Apply scale only to translation portion
 						Vector3 translation = newTransform * Vector3(0.0f, 0.0f, 0.0f);
 						newTransform.translate(-translation);
@@ -394,6 +416,16 @@ void WeaponHandler::UpdateViewModel(HaloID& id, Vector3* pos, Vector3* facing, V
 				}				
 			}
 
+			if (bHideOffHand && boneIndex < 64)
+			{
+				const bool bParentHidden = boneIndex > 0 && currentBone.Parent >= 0 && currentBone.Parent < 64 && bHiddenBranch[currentBone.Parent];
+				bHiddenBranch[boneIndex] = boneIndex == cachedViewModel.leftWristIndex || bParentHidden;
+				if (bHiddenBranch[boneIndex])
+				{
+					outBoneTransforms[boneIndex].scale = 0.0f;
+				}
+			}
+
 #if DRAW_DEBUG_AIM
 			if (currentBone.Parent != -1)
 			{
@@ -413,6 +445,9 @@ void WeaponHandler::UpdateViewModel(HaloID& id, Vector3* pos, Vector3* facing, V
 			}
 
 		} while (i != lastIndex);
+
+		// Final pose of the first person model this frame, for the light blue part highlights
+		Game::instance.weaponVisuals.CaptureViewModel(boneArray, (std::min)(animationData->NumBones, 64), outBoneTransforms, WeaponVisuals::CurrentWeaponTag());
 	}
 }
 
@@ -569,6 +604,8 @@ void WeaponHandler::UpdateCache(HaloID& id, AssetData_ModelAnimations* animation
 #endif
 	}
 
+	Game::instance.manualReload.OnViewModelCached(boneArray, animationData->NumBones, cachedViewModel.gunIndex, cachedViewModel.leftWristIndex, cachedViewModel.rightWristIndex, cachedViewModel.displayIndex);
+
 	cachedViewModel.fireOffset = Vector3();
 	cachedViewModel.cookedFireOffset = Vector3();
 	cachedViewModel.cookedFireRotation = Matrix3();
@@ -668,7 +705,7 @@ void WeaponHandler::UpdateCache(HaloID& id, AssetData_ModelAnimations* animation
 	}
 }
 
-inline WeaponType WeaponHandler::GetWeaponType(Asset_Weapon* weapon) const
+WeaponType WeaponHandler::GetWeaponType(Asset_Weapon* weapon)
 {
 	WeaponType foundType = WeaponType::Unknown;
 	if (strstr(weapon->WeaponAsset, "\\plasma pistol\\"))
@@ -1155,4 +1192,27 @@ void WeaponHandler::PostThrowGrenade(HaloID& playerID)
 		weaponFiredPlayer->aim = realPlayerAim;
 		weaponFiredPlayer = nullptr;
 	}
+}
+
+Matrix4 WeaponHandler::GetGunFrame() const
+{
+	Matrix4 controllerPos = GetDominantHandTransform();
+	const Vector3 handPos = controllerPos * Vector3(0.0f, 0.0f, 0.0f);
+	controllerPos.translate(-handPos);
+
+	Matrix3 handRotation3;
+	for (int i = 0; i < 3; i++)
+	{
+		handRotation3.setColumn(i, &controllerPos.get()[i * 4]);
+	}
+
+	// Same rotation the aim/scope code uses for the barrel
+	const Matrix3 finalRot = Game::instance.bUse3DOFAiming ? handRotation3 : cachedViewModel.fireRotation * handRotation3;
+
+	Matrix4 frame;
+	frame.setColumn(0, finalRot * Vector3(1.0f, 0.0f, 0.0f));
+	frame.setColumn(1, finalRot * Vector3(0.0f, 1.0f, 0.0f));
+	frame.setColumn(2, finalRot * Vector3(0.0f, 0.0f, 1.0f));
+	frame.setColumn(3, handPos);
+	return frame;
 }

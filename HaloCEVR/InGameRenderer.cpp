@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "InGameRenderer.h"
 #include "Helpers/Renderer.h"
 #include "Helpers/Maths.h"
@@ -337,6 +338,9 @@ void InGameRenderer::Render(IDirect3DDevice9* pDevice)
 
 	DrawPolygons(pDevice);
 
+	// Meshes before the render targets, so the HUD, crosshair and menus stay on top of them
+	DrawMeshes(pDevice);
+
 	DrawRenderTargets(pDevice);
 
 	pStateBlock->Apply();
@@ -352,6 +356,318 @@ void InGameRenderer::PostRender()
 	renderTargets.clear();
 	polygons.clear();
 	depthPolygons.clear();
+	opaqueMeshes.clear();
+	translucentMeshes.clear();
+	opaqueMeshAnchors.clear();
+	translucentMeshAnchors.clear();
+	currentAnchor = MeshAnchor();
+	for (auto* list : { &opaqueTexturedMeshes, &translucentTexturedMeshes, &additiveTexturedMeshes, &meterTexturedMeshes })
+	{
+		for (TexturedMesh& mesh : *list)
+		{
+			mesh.texture->Release();
+		}
+		list->clear();
+	}
+}
+
+void InGameRenderer::DrawMesh(std::vector<MeshVertex>&& triangles, bool bTranslucent)
+{
+	if (triangles.size() < 3)
+	{
+		return;
+	}
+	triangles.resize(triangles.size() - triangles.size() % 3);
+	(bTranslucent ? translucentMeshes : opaqueMeshes).push_back(std::move(triangles));
+	(bTranslucent ? translucentMeshAnchors : opaqueMeshAnchors).push_back(currentAnchor);
+}
+
+void InGameRenderer::BeginMeshAnchor(int anchor, const Matrix4& worldTransform)
+{
+	currentAnchor.id = anchor;
+	currentAnchor.then = worldTransform;
+}
+
+void InGameRenderer::EndMeshAnchor()
+{
+	currentAnchor = MeshAnchor();
+}
+
+void InGameRenderer::ReanchorMeshes(bool (*getAnchor)(int anchor, Matrix4& outWorldTransform))
+{
+	// Then -> now for one mesh's anchor (each anchor's "now" is only worked out once). Clears the anchor so a
+	// mesh is never moved twice.
+	static const int MaxAnchors = 8;
+	Matrix4 now[MaxAnchors];
+	int state[MaxAnchors] = {}; // 0 = not asked yet, 1 = have it, -1 = unavailable
+	auto delta = [&](MeshAnchor& anchor, Matrix4& out) -> bool
+	{
+		const int id = anchor.id;
+		anchor.id = 0;
+		if (id <= 0 || id >= MaxAnchors)
+		{
+			return false;
+		}
+		if (state[id] == 0)
+		{
+			state[id] = getAnchor(id, now[id]) ? 1 : -1;
+		}
+		if (state[id] < 0)
+		{
+			return false;
+		}
+		Matrix4 inverseThen = anchor.then;
+		inverseThen.invertAffine();
+		out = now[id] * inverseThen;
+		return true;
+	};
+	auto move = [](const Matrix4& d, float& x, float& y, float& z)
+	{
+		const Vector3 p = d * Vector3(x, y, z);
+		x = p.x;
+		y = p.y;
+		z = p.z;
+	};
+
+	for (int pass = 0; pass < 2; pass++)
+	{
+		auto& meshes = pass == 0 ? opaqueMeshes : translucentMeshes;
+		auto& anchors = pass == 0 ? opaqueMeshAnchors : translucentMeshAnchors;
+		for (size_t i = 0; i < meshes.size() && i < anchors.size(); i++)
+		{
+			Matrix4 d;
+			if (delta(anchors[i], d))
+			{
+				for (MeshVertex& v : meshes[i])
+				{
+					move(d, v.x, v.y, v.z);
+				}
+			}
+		}
+	}
+	for (auto* list : { &opaqueTexturedMeshes, &translucentTexturedMeshes, &additiveTexturedMeshes, &meterTexturedMeshes })
+	{
+		for (TexturedMesh& mesh : *list)
+		{
+			Matrix4 d;
+			if (delta(mesh.anchor, d))
+			{
+				for (TexturedMeshVertex& v : mesh.vertices)
+				{
+					move(d, v.x, v.y, v.z);
+				}
+			}
+		}
+	}
+}
+
+void InGameRenderer::DrawTexturedMesh(std::vector<TexturedMeshVertex>&& triangles, IDirect3DTexture9* texture, bool bTranslucent)
+{
+	if (triangles.size() < 3 || !texture)
+	{
+		return;
+	}
+	triangles.resize(triangles.size() - triangles.size() % 3);
+	texture->AddRef();
+	(bTranslucent ? translucentTexturedMeshes : opaqueTexturedMeshes).push_back({ std::move(triangles), texture, currentAnchor });
+}
+
+void InGameRenderer::DrawAdditiveMesh(std::vector<TexturedMeshVertex>&& triangles, IDirect3DTexture9* texture)
+{
+	if (triangles.size() < 3 || !texture)
+	{
+		return;
+	}
+	triangles.resize(triangles.size() - triangles.size() % 3);
+	texture->AddRef();
+	additiveTexturedMeshes.push_back({ std::move(triangles), texture, currentAnchor });
+}
+
+void InGameRenderer::DrawMeterMesh(std::vector<TexturedMeshVertex>&& triangles, IDirect3DTexture9* texture, unsigned char level, bool bFill)
+{
+	if (triangles.size() < 3 || !texture)
+	{
+		return;
+	}
+	triangles.resize(triangles.size() - triangles.size() % 3);
+	texture->AddRef();
+	TexturedMesh mesh{ std::move(triangles), texture, currentAnchor };
+	mesh.meterLevel = level;
+	mesh.bMeterFill = bFill;
+	meterTexturedMeshes.push_back(std::move(mesh));
+}
+
+void InGameRenderer::DrawMeshes(IDirect3DDevice9* pDevice)
+{
+	if (opaqueMeshes.empty() && translucentMeshes.empty() && opaqueTexturedMeshes.empty() && translucentTexturedMeshes.empty() && additiveTexturedMeshes.empty()
+		&& meterTexturedMeshes.empty())
+	{
+		return;
+	}
+
+	// Everything below changes render/texture states; put them all back afterwards so the HUD, crosshair and
+	// menu panels drawn next look exactly as before (leaving stage 0 on "vertex colour" turned the HUD white)
+	LPDIRECT3DSTATEBLOCK9 pMeshState = NULL;
+	if (FAILED(pDevice->CreateStateBlock(D3DSBT_ALL, &pMeshState)) || !pMeshState)
+	{
+		return;
+	}
+
+	// Our depth range differs from the game's (see ExtractMatrices), so rather than test against the game's depth,
+	// start the depth buffer fresh: the meshes sort against each other and sit on top of the scene, like the markers.
+	// Only the render targets (HUD, crosshair, menus) come after this, and they draw over the meshes.
+	// (The state block in Render() restores every render state afterwards.)
+	pDevice->Clear(0, NULL, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+
+	pDevice->SetVertexShader(NULL);
+	pDevice->SetPixelShader(NULL);
+	pDevice->SetTexture(0, NULL);
+	pDevice->SetTexture(1, NULL);
+	pDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+	pDevice->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+	pDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+	pDevice->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+	pDevice->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+	pDevice->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+
+	pDevice->SetRenderState(D3DRS_LIGHTING, false);
+	pDevice->SetRenderState(D3DRS_FOGENABLE, false);
+	pDevice->SetRenderState(D3DRS_STENCILENABLE, false);
+	pDevice->SetRenderState(D3DRS_ALPHATESTENABLE, false);
+	pDevice->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+	pDevice->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0F);
+	pDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, true);
+	pDevice->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, false);
+	pDevice->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+	pDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+	pDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+	pDevice->SetRenderState(D3DRS_ZENABLE, true);
+	pDevice->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+
+	pDevice->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+	pDevice->SetTransform(D3DTS_WORLD, &world);
+	pDevice->SetTransform(D3DTS_VIEW, &view);
+	pDevice->SetTransform(D3DTS_PROJECTION, &projection);
+
+	auto draw = [&](const std::vector<MeshVertex>& mesh)
+	{
+		// Keep each call a sensible size
+		const size_t maxTriangles = 20000;
+		const size_t triangles = mesh.size() / 3;
+		for (size_t first = 0; first < triangles; first += maxTriangles)
+		{
+			const size_t count = (std::min)(maxTriangles, triangles - first);
+			pDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(count), mesh.data() + first * 3, sizeof(MeshVertex));
+		}
+	};
+
+	auto drawTextured = [&](const TexturedMesh& mesh)
+	{
+		const size_t maxTriangles = 20000;
+		const size_t triangles = mesh.vertices.size() / 3;
+		pDevice->SetTexture(0, mesh.texture);
+		for (size_t first = 0; first < triangles; first += maxTriangles)
+		{
+			const size_t count = (std::min)(maxTriangles, triangles - first);
+			pDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(count), mesh.vertices.data() + first * 3, sizeof(TexturedMeshVertex));
+		}
+	};
+
+	// Textured: colour = texture x vertex colour (the lighting), alpha from the vertex colour only
+	auto useTextures = [&](bool bTextured)
+	{
+		if (bTextured)
+		{
+			pDevice->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+			pDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+			pDevice->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+			pDevice->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+			pDevice->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+			pDevice->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+			pDevice->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+			pDevice->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+			pDevice->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+			pDevice->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+			pDevice->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+			pDevice->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+		}
+		else
+		{
+			pDevice->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+			pDevice->SetTexture(0, NULL);
+			pDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+			pDevice->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+		}
+	};
+
+	pDevice->SetRenderState(D3DRS_ZWRITEENABLE, true);
+	for (const auto& mesh : opaqueMeshes)
+	{
+		draw(mesh);
+	}
+	if (!opaqueTexturedMeshes.empty())
+	{
+		useTextures(true);
+		for (const auto& mesh : opaqueTexturedMeshes)
+		{
+			drawTextured(mesh);
+		}
+		useTextures(false);
+	}
+
+	// See-through: tested against the solid ones, but don't hide each other
+	pDevice->SetRenderState(D3DRS_ZWRITEENABLE, false);
+	for (const auto& mesh : translucentMeshes)
+	{
+		draw(mesh);
+	}
+	if (!translucentTexturedMeshes.empty())
+	{
+		useTextures(true);
+		for (const auto& mesh : translucentTexturedMeshes)
+		{
+			drawTextured(mesh);
+		}
+		useTextures(false);
+	}
+
+	// Glow: added on top (vertex colour scales the brightness)
+	if (!additiveTexturedMeshes.empty())
+	{
+		pDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		pDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+		useTextures(true);
+		for (const auto& mesh : additiveTexturedMeshes)
+		{
+			drawTextured(mesh);
+		}
+		useTextures(false);
+	}
+
+	// Meters: added on top too, cut by the texture's alpha against the gauge's level (the state block puts the
+	// alpha test and stage alpha back afterwards)
+	if (!meterTexturedMeshes.empty())
+	{
+		pDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+		pDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+		useTextures(true);
+		pDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		pDevice->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+		pDevice->SetRenderState(D3DRS_ALPHATESTENABLE, true);
+		for (const auto& mesh : meterTexturedMeshes)
+		{
+			pDevice->SetRenderState(D3DRS_ALPHAREF, mesh.meterLevel);
+			pDevice->SetRenderState(D3DRS_ALPHAFUNC, mesh.bMeterFill ? D3DCMP_LESS : D3DCMP_GREATEREQUAL);
+			drawTextured(mesh);
+		}
+		pDevice->SetRenderState(D3DRS_ALPHATESTENABLE, false);
+		pDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		pDevice->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+		useTextures(false);
+	}
+
+	pMeshState->Apply();
+	pMeshState->Release();
 }
 
 void InGameRenderer::ClearRenderTargets()

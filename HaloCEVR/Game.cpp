@@ -157,6 +157,11 @@ void Game::PreDrawFrame(struct Renderer* renderer, float deltaTime)
 	if (bWasLoading && !bIsLoading)
 	{
 		bNeedsRecentre = true;
+		manualReload.OnMapLoaded();
+		husks.OnMapLoaded();
+		holsters.OnMapLoaded();
+		weaponVisuals.OnMapLoaded();
+		dualWield.OnMapLoaded();
 	}
 	bWasLoading = bIsLoading;
 
@@ -164,6 +169,12 @@ void Game::PreDrawFrame(struct Renderer* renderer, float deltaTime)
 
 	vr->SetMouseVisibility(Helpers::IsMouseVisible());
 	vr->UpdatePoses();
+
+	// Holsters, pouches and the off-hand gun were placed during the input update, with last frame's camera and
+	// poses: move them to this frame's before anything is drawn (otherwise they trail behind when you move)
+	weaponVisuals.ReanchorQueuedMeshes();
+
+	assaultRifleTweaks.Update();
 
 	UpdateCrosshairAndScope();
 
@@ -676,6 +687,11 @@ bool Game::PreDrawCrosshair(short* anchorLocation)
 		{
 			return false;
 		}
+		// A sniper rifle held in one hand while dual wielding gets no crosshair (DualWieldSniperCrosshair)
+		if (dualWield.HidesSniperCrosshair() && weaponHandler.IsSniperScope())
+		{
+			return false;
+		}
 		Helpers::GetRenderTargets()[1].renderSurface = crosshairSurface;
 		Helpers::GetDirect3DDevice9()->SetRenderTarget(0, crosshairSurface);
 	}
@@ -765,6 +781,7 @@ void Game::PostThrowGrenade(HaloID& playerID)
 {
 	VR_PROFILE_SCOPE(Game_PostThrowGrenade);
 	weaponHandler.PostThrowGrenade(playerID);
+	grenades.OnGrenadeThrown(playerID);
 }
 
 void Game::UpdateInputs()
@@ -1099,6 +1116,14 @@ void Game::SetupConfigs()
 	c_TEMPViewportRight = config.RegisterFloat("TEMP_ViewportRight", "Some headsets experience warping when turning, as a workaround the viewport scaling has been exposed so users can adjust them until the warping stops", 1.0f);
 	c_TEMPViewportTop = config.RegisterFloat("TEMP_ViewportTop", "Some headsets experience warping when turning, as a workaround the viewport scaling has been exposed so users can adjust them until the warping stops", -1.0f);
 	c_TEMPViewportBottom = config.RegisterFloat("TEMP_ViewportBottom", "Some headsets experience warping when turning, as a workaround the viewport scaling has been exposed so users can adjust them until the warping stops", 1.0f);
+
+	manualReload.RegisterConfig(config);
+	grenades.RegisterConfig(config);
+	husks.RegisterConfig(config);
+	holsters.RegisterConfig(config);
+	weaponVisuals.RegisterConfig(config);
+	dualWield.RegisterConfig(config);
+	assaultRifleTweaks.RegisterConfig(config);
 
 	bLoadedConfig = config.LoadFromFile("VR/config.txt");
 	bSavedConfig = config.SaveToFile("VR/config.txt");

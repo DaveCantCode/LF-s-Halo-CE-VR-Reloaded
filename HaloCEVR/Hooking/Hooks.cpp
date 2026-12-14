@@ -794,9 +794,30 @@ void __declspec(naked) Hooks::H_UpdateMouseInfo()
 	}
 }
 
+bool Hooks::FireWeaponDirect(HaloID weapon, short trigger)
+{
+	Func_FireWeapon original = FireWeapon.Original;
+	if (!original)
+	{
+		return false;
+	}
+	__try
+	{
+		original(weapon, trigger);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+	return true;
+}
+
 void Hooks::H_FireWeapon(HaloID param1, short param2)
 {
 	VR_PROFILE_SCOPE(Hooks_FireWeapon);
+
+	// Dual wielding with an assault rifle in the gun hand: wider spread, for this shot only
+	Game::instance.assaultRifleTweaks.BeginPlayerShot(param1, param2);
 
 	Game::instance.PreFireWeapon(param1, param2);
 
@@ -804,12 +825,39 @@ void Hooks::H_FireWeapon(HaloID param1, short param2)
 
 	Game::instance.PostFireWeapon(param1, param2);
 
+	Game::instance.assaultRifleTweaks.EndPlayerShot();
 }
 
+
+bool Hooks::ReleaseGrenadeDirect(HaloID unit)
+{
+	Func_ThrowGrenade original = ThrowGrenade.Original;
+	if (!original)
+	{
+		return false;
+	}
+	__try
+	{
+		original(unit, false);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+	return true;
+}
 
 void Hooks::H_ThrowGrenade(HaloID param1, bool param2)
 {
 	VR_PROFILE_SCOPE(Hooks_ThrowGrenade);
+
+	// Physical grenades: an armed grenade stays in your hand until you let go of it, whatever Halo's throw animation is doing
+	if (Game::instance.grenades.ShouldHoldRelease(param1, param2))
+	{
+		return;
+	}
+
+	Game::instance.grenades.BeforeGrenadeRelease(param1);
 
 	Game::instance.PreThrowGrenade(param1);
 
@@ -899,6 +947,12 @@ void Hooks::H_DrawViewModel()
 void Hooks::H_ReloadStart(HaloID param1, short param2, bool param3)
 {
 	VR_PROFILE_SCOPE(Hooks_ReloadStart);
+
+	// Manual reloading: the player has to do it themselves
+	if (!Game::instance.manualReload.ShouldAllowGameReload(param1, param2))
+	{
+		return;
+	}
 
 	ReloadStart.Original(param1, param2, param3);
 
