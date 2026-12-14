@@ -2,7 +2,7 @@
 
 **An unofficial add-on for [LivingFray's HaloCEVR](https://github.com/LivingFray/HaloCEVR).** All of HaloCEVR, the VR conversion this is built on, is LivingFray's work. Full credit for HaloCEVR goes to LivingFray. This add-on only layers hands-on mechanics on top of it.
 
-> **Not made, endorsed or supported by LivingFray.** Please don't report add-on problems to the HaloCEVR project. LivingFray's project is an AI-free zone. This add-on was written with an AI assistant (Claude) and tested by hand, which is why it lives here as a separate fork and will never be submitted upstream.
+> **Not made, endorsed or supported by LivingFray.** Please don't report add-on problems to the HaloCEVR project.
 
 ## What the add-on adds to LivingFray's HaloCEVR
 
